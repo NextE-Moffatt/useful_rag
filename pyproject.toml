@@ -1,0 +1,21 @@
+[project]
+name = "rag-skill-2"
+version = "0.1.0"
+description = "基于本地知识库的 RAG 问答系统"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.30.0",
+    "pandas>=2.0.0",
+    "pdfplumber>=0.10.0",
+    "openai>=1.0.0",
+    "python-dotenv>=1.0.0",
+    "pypdf2>=3.0.0",
+    "openpyxl>=3.1.5",
+    "python-multipart>=0.0.9",
+    "minio>=7.2.0",
+]
+
+[project.scripts]
+rag-qa = "knowledge_qa:main"
+rag-api = "api.main:run_api"

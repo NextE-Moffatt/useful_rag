@@ -1,7 +1,7 @@
 [project]
-name = "rag-skill-2"
-version = "0.1.0"
-description = "基于本地知识库的 RAG 问答系统"
+name = "rag-skill"
+version = "0.2.0"
+description = "面向本地知识库目录的 RAG 问答服务（分层索引 + 渐进式检索）"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115.0",
@@ -9,12 +9,16 @@ dependencies = [
     "pandas>=2.0.0",
     "pdfplumber>=0.10.0",
     "openai>=1.0.0",
+    "httpx>=0.27.0",
     "python-dotenv>=1.0.0",
     "pypdf2>=3.0.0",
     "openpyxl>=3.1.5",
     "python-multipart>=0.0.9",
     "minio>=7.2.0",
 ]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0.0"]
 
 [project.scripts]
 rag-qa = "knowledge_qa:main"

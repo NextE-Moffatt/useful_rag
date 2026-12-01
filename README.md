@@ -1,500 +1,218 @@
-# 本地知识库检索 Skill 演示项目
+# 本地知识库问答服务
 
-> 一个专为本地知识库智能检索设计的 AI Skill 演示仓库，展示如何通过分层索引和渐进式检索实现高效的多格式文件问答系统。
+面向本地文件目录的 RAG 问答服务：用分层目录索引定位文件，渐进式阅读局部片段，再由大模型基于片段作答并给出可核验的引用。
 
-## 📖 项目简介
-
-本项目是一个完整的本地知识库检索解决方案演示，包含：
-
-- **核心 Skill**：`.agent/skills/rag-skill` - 智能知识库检索助手
-- **示例知识库**：`knowledge/` - 包含多领域、多格式的真实数据样本
-- **最佳实践**：遵循 Skill 编写规范，展示如何构建高效的 RAG（检索增强生成）系统
-
-### 核心特性
-
-✅ **多格式支持** - Markdown、PDF、Excel 等多种文件格式  
-✅ **分层索引** - 通过 `data_structure.md` 实现智能目录导航  
-✅ **渐进式检索** - 候选文件排序 + 局部片段读取，避免全文加载
-✅ **强制学习机制** - 处理 PDF/Excel 前必须先学习处理方法  
-✅ **多轮迭代** - 最多 5 轮智能检索，确保找到最相关信息
+一个仓库、一条检索链路、一套接口。命令行、HTTP API、Python SDK 三种用法共用同一内核。
 
 ---
 
-## 📁 项目结构
+## 目录结构
 
 ```
-skilltest/
-├── .agent/
-│   └── skills/
-│       ├── rag-skill/              # 核心知识库检索 Skill
-│       │   ├── SKILL.md            # Skill 主文件（13KB）
-│       │   └── references/         # 参考文档
-│       │       ├── pdf_reading.md  # PDF 处理方法指南
-│       │       ├── excel_reading.md # Excel 读取方法
-│       │       └── excel_analysis.md # Excel 分析方法
-│       └── skill-creator/          # Skill 创建指南（可选）
-│
-└── knowledge/                      # 示例知识库（30+ 文件）
-    ├── data_structure.md           # 根目录索引
-    ├── AI Knowledge/               # AI 行业报告（14 个 PDF）
-    │   ├── data_structure.md
-    │   ├── 2026年AI Agent智能体技术发展报告.pdf
-    │   ├── OpenAI深度报告：大模型王者，引领AGI之路.pdf
-    │   └── ...
-    ├── Financial Report Data/      # 金融财报数据（6 个 PDF）
-    │   ├── data_structure.md
-    │   └── ...
-    ├── E-commerce Data/            # 电商业务数据（4 个 Excel）
-    │   ├── data_structure.md
-    │   ├── customers.xlsx
-    │   ├── employees.xlsx
-    │   ├── inventory.xlsx
-    │   └── sales_orders.xlsx
-    └── Safety Knowledge/           # 安全知识文档（Markdown）
-        ├── data_structure.md
-        └── ...
+.
+├── api/                   # HTTP 服务层
+│   ├── main.py            # 路由与生命周期
+│   ├── services.py        # 业务编排：文件管理、问答、索引
+│   ├── storage.py         # 本地 / MinIO 存储适配、索引生成
+│   ├── structure_index.py # 文件内容预览 + LLM 生成目录描述
+│   ├── security.py        # 路径边界校验、API Key 鉴权
+│   ├── grounding.py       # 引用硬校验
+│   ├── database.py        # SQLite：问答记录、知识库元数据
+│   ├── schemas.py         # 请求/响应模型
+│   └── config.py          # 配置与启动校验
+├── knowledge_qa.py        # 检索内核：ProgressiveRetriever + 问答编排
+├── llm/                   # LLM 客户端（OpenAI 兼容）
+├── client/                # Python SDK（同步 / 异步）
+├── prompts/qa_prompt.txt  # 生成提示词
+├── tests/                 # 回归测试
+├── .agent/skills/         # 检索 Skill 的定义与参考资料（文档性质）
+└── knowledge/             # 示例知识库（不入库，运行时挂载）
 ```
 
 ---
 
-## 🚀 快速开始
+## 快速开始
 
-### 1. 环境准备
-
-确保你的 AI 助手支持以下工具：
-- `grep` - 文本搜索
-- `read_file` - 文件读取
-- `pdftotext` 或 `pdfplumber` - PDF 处理
-- `pandas` - Excel 数据分析
-
-### 2. 使用示例
-
-#### 示例 1：查询 AI 行业趋势
-
-```
-问：2026年AI Agent技术有哪些关键发展趋势？
-```
-
-**Skill 执行流程**：
-1. 读取 `knowledge/data_structure.md` 识别 AI Knowledge 目录
-2. 进入 `AI Knowledge/` 读取子目录索引
-3. 定位到 `2026年AI Agent智能体技术发展报告.pdf`
-4. **先读取** `references/pdf_reading.md` 学习处理方法
-5. 使用 `pdftotext` 提取文本到临时文件
-6. 对提取文本执行关键词检索
-7. 局部读取匹配上下文，组织答案
-
-#### 示例 2：分析电商数据
-
-```
-问：帮我分析一下库存数据，哪些商品库存不足？
-```
-
-**Skill 执行流程**：
-1. 识别 E-commerce Data 目录
-2. 定位到 `inventory.xlsx`
-3. **先读取** `references/excel_reading.md` 和 `excel_analysis.md`
-4. 使用 pandas 读取前 50 行了解结构
-5. 识别库存相关列（如 `stock_quantity`）
-6. 过滤低库存数据并返回结果
-
-#### 示例 3：查询安全知识
-
-```
-问：XSS 攻击的防护措施有哪些？
-```
-
-**Skill 执行流程**：
-1. 识别 Safety Knowledge 目录
-2. 用 `grep` 在 Markdown 文件中搜索 "XSS"
-3. 局部读取匹配段落
-4. 提取防护措施并回答
-
----
-
-## 🌐 后端 API 使用
-
-项目现在同时支持命令行和 HTTP API 两种方式。
-
-### 本地启动
-
-复制环境变量示例并填写大模型密钥：
+### 1. 配置
 
 ```bash
 cp .env.example .env
 ```
 
-启动 API：
+至少填写两项：
 
 ```bash
-uv run rag-api
+LLM_API_KEY=你的密钥
+API_KEY=自定义的服务访问密钥
 ```
 
-也可以直接用 uvicorn 启动：
+缺少 `LLM_API_KEY` 时服务会**启动失败**，不会带着错误配置静默运行。
+
+### 2. 安装与启动
 
 ```bash
-uv run uvicorn api.main:app --host 0.0.0.0 --port 8000
+pip install -r requirements.txt
+uvicorn api.main:app --host 0.0.0.0 --port 8000
 ```
 
-启动后访问：
+或使用入口脚本：
 
-- Swagger 文档：http://127.0.0.1:8000/docs
+```bash
+python -c "from api.main import run_api; run_api()"
+```
+
+启动后：
+
+- 接口文档：http://127.0.0.1:8000/docs
 - 健康检查：http://127.0.0.1:8000/health
 
-### Docker 部署
+### 3. Docker
 
 ```bash
-cp .env.example .env
-docker compose up --build
+docker compose up -d
 ```
 
-默认会启动两个服务：
+`knowledge/` 以只读方式挂载，索引产物写入 `data/index/`，不会回写知识库目录。
 
-- `api`：知识库问答后端，端口 `8000`
-- `minio`：可选对象存储，API 端口 `9000`，控制台端口 `9001`
+---
 
-### 主要接口
+## 鉴权
 
-提问：
+除 `/health` 外，所有接口都需要请求头：
+
+```
+X-API-Key: <API_KEY>
+```
+
+`API_KEY` 为空且 `API_REQUIRE_AUTH=false` 时不校验，仅用于本地调试。
+
+---
+
+## 接口
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/health` | 健康检查（无需鉴权） |
+| POST | `/api/v1/questions` | 提问，同步返回答案与命中文件 |
+| GET | `/api/v1/questions` | 分页查询历史问答 |
+| GET | `/api/v1/questions/{id}` | 单条记录 |
+| DELETE | `/api/v1/questions/{id}` | 删除记录 |
+| GET | `/api/v1/knowledge/files?path=` | 列出目录 |
+| POST | `/api/v1/knowledge/folders` | 新建目录 |
+| POST | `/api/v1/knowledge/files` | 上传文件（multipart） |
+| GET | `/api/v1/knowledge/files/download?path=` | 下载文件 |
+| PATCH | `/api/v1/knowledge/files/rename` | 重命名 |
+| DELETE | `/api/v1/knowledge/files?path=` | 删除文件或目录 |
+| POST | `/api/v1/knowledge/rebuild-index?path=` | 重建索引（写入 `data/index`） |
+| GET | `/api/v1/knowledge/data-structure?path=` | 读取目录索引内容 |
+| PATCH | `/api/v1/knowledge/data-structure?path=` | 覆写目录索引内容 |
+
+示例：
 
 ```bash
 curl -X POST http://127.0.0.1:8000/api/v1/questions \
   -H "Content-Type: application/json" \
-  -d '{"question":"帮我分析一下库存数据，哪些商品库存不足？"}'
+  -H "X-API-Key: $API_KEY" \
+  -d '{"question":"三一重工 2025 年 Q3 营业收入是多少？"}'
 ```
 
-查看问题记录：
+返回：
+
+```json
+{
+  "id": "9f2c...",
+  "question": "三一重工 2025 年 Q3 营业收入是多少？",
+  "answer": "……",
+  "status": "success",
+  "relevant_files": ["Financial Report Data/三一重工 2025 Q3.pdf"],
+  "created_at": "2026-12-01T10:00:00+00:00",
+  "completed_at": "2026-12-01T10:00:08+00:00",
+  "duration_ms": 8123
+}
+```
+
+---
+
+## Python SDK
+
+```python
+from client import RAGClient
+
+with RAGClient("http://127.0.0.1:8000", api_key="你的 API_KEY") as client:
+    record = client.ask("哪些商品库存低于安全库存？")
+    print(record.answer)
+    print(record.relevant_files)
+
+    for node in client.list_files():
+        print(node.path, node.is_directory)
+
+    client.rebuild_index()
+```
+
+异步版本：
+
+```python
+from client import AsyncRAGClient
+
+async with AsyncRAGClient("http://127.0.0.1:8000", api_key="...") as client:
+    record = await client.ask("XSS 的防护措施有哪些？")
+```
+
+---
+
+## 检索是怎么工作的
+
+1. **分层导航**：每个目录有一份 `data_structure.md`，描述下属目录与文件的用途。检索先读索引给文件打分，而不是遍历全文。
+2. **候选排序**：结合索引命中、路径命中、文件名命中、少量内容命中，取前 8 个候选。
+3. **渐进式阅读**：最多 5 轮，每轮挑一个还没充分读过的文件，只取命中行附近的窗口（Markdown 优先按章节），单文件最多 3 个片段。
+4. **上下文编排**：片段按来源文件分组注入提示词，避免模型把同一文件的多个片段当成多个文档。
+5. **引用校验**：答案返回前校验每条引用能反查到真实文件；若提供了原文摘录，摘录必须逐字存在。校验不通过直接失败，不返回不可信答案。
+
+索引产物位于 `data/index/`，与知识库目录分离，因此知识库可以是只读挂载。
+
+---
+
+## 配置
+
+| 变量 | 说明 | 默认 |
+|---|---|---|
+| `API_HOST` / `API_PORT` | 监听地址 | `0.0.0.0` / `8000` |
+| `API_DATA_DIR` | 运行数据目录（SQLite、缓存） | `./data` |
+| `API_INDEX_DIR` | 索引产物目录 | `./data/index` |
+| `API_DEFAULT_KNOWLEDGE_PATH` | 知识库根目录 | `./knowledge` |
+| `API_KEY` | 服务访问密钥 | 空 |
+| `API_REQUIRE_AUTH` | 是否强制鉴权 | 有 `API_KEY` 时为 `true` |
+| `LLM_MODEL` | 模型名称 | `qwen3-max-2026-01-23` |
+| `LLM_BASE_URL` | OpenAI 兼容接口 | DashScope 兼容端点 |
+| `LLM_API_KEY` | 大模型密钥 | 无（缺失即启动失败） |
+| `API_ALLOW_NO_LLM` | 允许无 LLM 启动（问答会降级） | `false` |
+| `MINIO_ENDPOINT` / `MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY` | 对象存储（可选） | `127.0.0.1:9000` / `minioadmin` |
+
+---
+
+## 测试
 
 ```bash
-curl http://127.0.0.1:8000/api/v1/questions
+pip install pytest
+python -m pytest tests -q
 ```
 
-创建本地知识库：
-
-```bash
-curl -X POST http://127.0.0.1:8000/api/v1/knowledge-bases \
-  -H "Content-Type: application/json" \
-  -d '{"name":"业务知识库","storage_type":"local"}'
-```
-
-创建 MinIO 知识库：
-
-```bash
-curl -X POST http://127.0.0.1:8000/api/v1/knowledge-bases \
-  -H "Content-Type: application/json" \
-  -d '{"name":"对象存储知识库","storage_type":"minio","minio_bucket":"knowledge","minio_prefix":"demo"}'
-```
-
-上传知识库文件：
-
-```bash
-curl -X POST http://127.0.0.1:8000/api/v1/knowledge-bases/{knowledge_base_id}/files \
-  -F "file=@./knowledge/E-commerce Data/inventory.xlsx" \
-  -F "target_path=E-commerce Data/inventory.xlsx"
-```
-
-重建知识库索引：
-
-```bash
-curl -X POST http://127.0.0.1:8000/api/v1/knowledge-bases/{knowledge_base_id}/rebuild-index
-```
-
-### API 配置
-
-核心环境变量：
-
-| 变量 | 说明 | 默认值 |
-|------|------|--------|
-| `API_DATA_DIR` | API 运行数据目录，保存 SQLite 和上传文件 | `./data` |
-| `API_DEFAULT_KNOWLEDGE_PATH` | 默认知识库目录 | `./knowledge` |
-| `LLM_MODEL` | 大模型名称 | `qwen3-max-2026-01-23` |
-| `LLM_BASE_URL` | OpenAI 兼容接口地址 | DashScope 兼容接口 |
-| `LLM_API_KEY` | 大模型 API Key | 空 |
-| `MINIO_ENDPOINT` | MinIO 地址 | `127.0.0.1:9000` |
-| `MINIO_ACCESS_KEY` | MinIO Access Key | `minioadmin` |
-| `MINIO_SECRET_KEY` | MinIO Secret Key | `minioadmin` |
+覆盖：鉴权、路径穿越、索引落盘位置、引用校验、启动配置校验。
 
 ---
 
-## 🎯 核心设计理念
+## 已知限制
 
-### 1. 分层索引导航
+这些是当前实现的边界，不是待修 bug：
 
-每个目录都有 `data_structure.md` 文件，说明：
-- 子目录/文件的用途
-- 适用场景
-- 数据范围
-
-AI 通过阅读索引文件，智能选择最相关的路径，避免盲目搜索。
-
-### 2. 先学习，再处理
-
-遇到 PDF 或 Excel 文件时，**强制执行**学习步骤：
-
-```markdown
-✅ 必须先读取 references/pdf_reading.md
-✅ 理解推荐工具和命令
-✅ 完成文件处理（提取/转换）
-⏭️ 现在可以开始检索
-```
-
-**禁止行为**：
-- ❌ 未学习就直接处理 PDF
-- ❌ 未学习就直接处理 Excel
-- ❌ 跳过文件处理直接检索
-
-### 3. 渐进式检索
-
-**核心原则**：
-- 不要一次性读取整个文件
-- 先通过 `data_structure.md`、文件名和路径命中选择候选文件
-- 使用用户问题动态生成关键词，不在代码里硬编码领域词
-- 只读取匹配行附近或 Markdown 任务章节开头的上下文
-- 多轮迭代（最多 5 次）逐步缩小范围
-
-**性能优化**：
-- PDF：使用 `pdftotext input.pdf output.txt` 输出到文件，避免占用 token
-- Excel：使用 `nrows` 参数限制读取行数
-- Markdown：优先识别通用的 `标题 - 子标题` 章节结构，按章节局部读取
-
-### 4. 多轮迭代机制
-
-每轮迭代：
-1. 生成/更新检索关键词
-2. 选择未充分检索的文件
-3. 执行检索（关键词定位/章节定位/局部读取）
-4. 分析上下文片段
-5. 判断是否足够回答
-
-**终止条件**：
-- 找到足够信息 ✅
-- 达到 5 次尝试 ⏱️
+- **纯词法检索**：关键词 + 中文 n-gram 匹配，没有向量召回。问法和原文用词差异较大时命中率会下降。
+- **同步生成**：一次提问阻塞到生成结束，长问题需要调大客户端超时。
+- **单知识库**：服务启动时绑定一个默认知识库，暂不支持多租户。
+- **PDF 页码粒度**：走 `pdftotext` 时引用位置是"行号"；走 `pdfplumber` 回退路径才有页码标记。
+- **无缓存**：同一文件每次提问都会重新抽取文本。
 
 ---
 
-## 📚 知识库数据说明
+## 许可
 
-### AI Knowledge（AI 行业报告）
-- **文件数量**：14 个 PDF
-- **总大小**：~135 MB
-- **内容范围**：
-  - AI Agent 技术发展
-  - 大模型应用趋势
-  - AI 治理与安全
-  - 行业应用案例（营销、教育、快消等）
-
-### Financial Report Data（金融财报）
-- **文件数量**：6 个 PDF
-- **内容**：上市公司季度/年度财报
-- **用途**：财务数据检索、指标分析
-
-### E-commerce Data（电商数据）
-- **文件数量**：4 个 Excel
-- **数据表**：
-  - `customers.xlsx` - 客户信息
-  - `employees.xlsx` - 员工数据
-  - `inventory.xlsx` - 库存管理
-  - `sales_orders.xlsx` - 销售订单
-- **用途**：业务数据分析、报表查询
-
-### Safety Knowledge（安全知识）
-- **文件格式**：Markdown
-- **内容**：Web 安全漏洞与防护方案
-- **覆盖**：XSS、SQL 注入、CSRF 等
-
----
-
-## 🛠️ Skill 技术细节
-
-### 文件类型处理策略
-
-#### Markdown/文本文件
-1. 根据动态关键词定位匹配行
-2. Markdown 优先识别通用的 `标题 - 子标题` 章节结构
-3. 通过行号窗口或章节开头局部读取
-4. 避免整文件加载
-
-#### PDF 文件
-1. **必须先读取** `references/pdf_reading.md`
-2. 优先使用 `pdftotext` 命令（最快）
-3. 提取到临时文件：`pdftotext input.pdf output.txt`
-4. 对提取结果执行关键词检索
-5. 局部读取匹配上下文
-
-#### Excel 文件
-1. **必须先读取** `references/excel_reading.md` 和 `excel_analysis.md`
-2. 使用 pandas 限行读取了解结构
-3. 识别关键列（时间、ID、类别等）
-4. 按条件过滤：`df[df['column'] == value]`
-5. 避免一次性读取整表
-
-### 当前后端实现
-
-命令行和 HTTP API 的问答入口使用 `knowledge_qa.py` 中的 `ProgressiveRetriever`：
-
-1. 从用户问题动态提取英文、数字和中文 n-gram 关键词
-2. 使用 `data_structure.md`、文件名/路径命中和少量内容命中对候选文件排序
-3. 最多检索 5 轮，每轮选择一个未充分检索的候选文件
-4. 文本/Markdown 返回最多 3 个局部片段，单片段最多 3000 字符
-5. PDF 先提取到临时文本文件，再执行同样的局部片段检索
-6. Excel 使用 `nrows` 限行读取，再按列名或匹配行返回局部数据
-7. 找到足够高分片段后提前停止，避免继续扩大范围
-
-检索结果会按来源文件去重：API 返回的 `relevant_files` 表示命中的文件列表；传给模型的上下文会按“来源文件”分组，并在同一来源文件下列出多个“片段”，避免把同一文件的多个上下文片段误认为多个文档。
-
-### 工具使用原则
-
-| 工具 | 用途 | 注意事项 |
-|------|------|----------|
-| `grep` | 关键词搜索 | 指定精准的 include 和 path |
-| `read_file` | 局部读取 | 设置合理的 limit（200-500 行） |
-| `pdftotext` | PDF 文本提取 | **必须输出到文件**，不要 stdout |
-| `pandas` | Excel 数据分析 | 使用 `nrows` 限制读取行数 |
-| `ProgressiveRetriever` | 后端渐进式检索 | 候选排序、章节/行窗口读取、片段限制 |
-
----
-
-## 📋 最佳实践
-
-### ✅ 推荐做法
-
-1. **使用分层索引**：先读取 `data_structure.md` 了解目录结构
-2. **学习后处理**：遇到 PDF/Excel 必须先读取 references 文档
-3. **渐进式检索**：从最相关文件开始，逐步扩大范围
-4. **局部读取**：使用行号窗口、章节窗口和片段长度限制控制上下文
-5. **文件输出**：PDF 提取文本到文件，再做关键词检索
-
-### ❌ 避免做法
-
-1. ❌ 直接读取整个大文件
-2. ❌ 未学习就处理 PDF/Excel
-3. ❌ 使用 `pdftotext input.pdf -` 输出到 stdout
-4. ❌ 一次性读取整个 Excel 表
-5. ❌ 盲目搜索所有目录
-
----
-
-## 🔧 自定义知识库
-
-### 添加新的知识领域
-
-1. 在 `knowledge/` 下创建新目录
-2. 添加 `data_structure.md` 说明用途
-3. 放入相关文件（PDF/Excel/Markdown）
-4. 更新根目录的 `knowledge/data_structure.md`
-
-### data_structure.md 模板
-
-```markdown
-# [目录名称]
-
-## 用途
-简要说明本目录的用途和适用场景
-
-## 文件说明
-- file1.pdf - 文件1的用途和内容范围
-- file2.xlsx - 文件2的用途和数据说明
-- subdir/ - 子目录用途
-
-## 数据范围
-时间范围、版本信息等
-```
-
----
-
-## 🎓 学习资源
-
-### Skill 开发指南
-
-参考 `.agent/skills/skill-creator/` 了解：
-- Skill 编写最佳实践
-- 渐进式披露设计原则
-- 参考文档组织方式
-
-### 参考文档
-
-- `references/pdf_reading.md` - PDF 处理完整指南
-  - 快速决策表
-  - pdftotext/pdfplumber/pypdf 用法
-  - 性能优化技巧
-  
-- `references/excel_reading.md` - Excel 读取方法
-  - pandas 基础用法
-  - 性能优化选项
-  
-- `references/excel_analysis.md` - Excel 数据分析
-  - 分组聚合
-  - 数据过滤
-  - 派生指标计算
-
----
-
-## 💡 常见问题
-
-### Q1: 为什么要先读取 references 文档？
-
-**A**: 确保 AI 使用正确的工具和方法，避免：
-- 使用低效的处理方式
-- 直接输出占用大量 token
-- 重复尝试错误的方法
-
-### Q2: 如何处理超大 PDF 文件？
-
-**A**: 
-1. 使用 `pdftotext -f 1 -l 10` 只提取特定页面
-2. 提取到文件后定位关键词
-3. 只读取匹配页面附近的内容
-
-### Q3: 知识库可以放在其他目录吗？
-
-**A**: 可以。在查询时明确指定路径：
-```
-问：帮我从 /data/my-kb 这个目录查询...
-```
-
-### Q4: 如何提高检索准确率？
-
-**A**:
-1. 提供更具体的关键词
-2. 指定时间范围或文件名
-3. 使用领域术语而非通用词汇
-
----
-
-## 📊 性能指标
-
-基于示例知识库的测试数据：
-
-| 指标 | 数值 |
-|------|------|
-| 知识库文件数 | 30+ |
-| 总数据量 | ~200 MB |
-| 平均检索时间 | 5-15 秒 |
-| Token 消耗 | 2K-8K（渐进式检索） |
-| 准确率 | 85%+（提供明确关键词时） |
-
----
-
-## 🤝 贡献指南
-
-欢迎贡献：
-- 新的知识领域示例数据
-- Skill 优化建议
-- 参考文档改进
-- Bug 修复
-
----
-
-## 📄 许可证
-
-本项目仅用于演示和学习目的。
-
-示例数据来源于公开报告和模拟数据，仅供参考。
-
----
-
-## 🔗 相关资源
-
-- [Skill 编写规范](/.agent/skills/skill-creator/SKILL.md)
-- [PDF 处理指南](/.agent/skills/rag-skill/references/pdf_reading.md)
-- [Excel 分析指南](/.agent/skills/rag-skill/references/excel_analysis.md)
+仅用于演示与学习。示例知识库内容来自公开报告与模拟数据。

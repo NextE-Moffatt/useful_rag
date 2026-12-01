@@ -1,11 +1,14 @@
 """LLM 配置模块，用于管理 LLM 调用的相关配置"""
 
 import os
+from pathlib import Path
 from typing import Optional
 from dotenv import load_dotenv
 
-# 加载环境变量
-load_dotenv()
+# 显式指定项目根目录的 .env：load_dotenv() 默认按当前工作目录查找，
+# 从其他目录运行脚本时会读不到配置，表现为「明明配了 key 却说没配」。
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+load_dotenv(PROJECT_ROOT / ".env")
 
 
 class LLMConfig:

@@ -77,6 +77,15 @@ python -c "from api.main import run_api; run_api()"
 - 接口文档：http://127.0.0.1:8000/docs
 - 健康检查：http://127.0.0.1:8000/health
 
+### 命令行调试（不起服务）
+
+```bash
+python knowledge_qa.py -q "重庆市有哪些人工智能应用场景"
+python knowledge_qa.py -q "..." -k ./knowledge
+```
+
+未配置 `LLM_API_KEY` 时会直接退出（退出码 2）并提示配置位置，不会先把检索白跑一遍。`LLM_API_KEY` 等配置一律写在 `.env`，不要写进 `.env.example`（后者会被提交）。
+
 ### 3. Docker
 
 ```bash
@@ -261,6 +270,7 @@ python -m pytest tests -q
 - **单知识库**：服务启动时绑定一个默认知识库，暂不支持多租户。
 - **PDF 页码粒度**：走 `pdftotext` 时引用位置是"行号"；走 `pdfplumber` 回退路径才有页码标记。
 - **无缓存**：同一文件每次提问都会重新抽取文本。
+- **扫描版 PDF 无法检索**：项目不含 OCR。整页为图片的 PDF（如影印版报告）抽不出文本，系统会如实拒答而不是编造内容。
 - **结构化引用依赖模型遵循格式**：模型改用纯文本回答时，摘录级校验自动失效，只保留文件存在性校验。
 - **引用未随接口返回**：`citations` 目前只用于内部校验，接口响应只有 `answer` 文本（其中的来源标注由模型写在正文里）。
 

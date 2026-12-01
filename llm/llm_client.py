@@ -41,6 +41,7 @@ class LLMCaller:
             test_on_init if test_on_init is not None else LLMConfig.get_test_on_init()
         )
 
+        self.init_error: Optional[str] = None
         self.client = self._initialize_client()
 
         if self.test_on_init and self.client:
@@ -52,7 +53,7 @@ class LLMCaller:
         key = self.api_key or os.environ.get("OPENAI_API_KEY")
         if not key:
             logger.error("未配置 LLM API Key，大模型调用不可用")
-            self.client = None
+            self.init_error = "missing_api_key"
             return None
 
         try:
@@ -68,6 +69,7 @@ class LLMCaller:
             return client
         except Exception as exc:
             logger.error("初始化 LLM 客户端失败: %s", exc)
+            self.init_error = str(exc)
             return None
 
     def _test_connection(self) -> bool:
@@ -124,6 +126,11 @@ class LLMCaller:
         except Exception as exc:
             logger.error("调用大模型失败: %s", exc)
             return None
+
+    def is_available(self) -> bool:
+        """客户端是否可用（用于调用前的前置判断，避免白跑一次检索）。"""
+
+        return self.client is not None
 
     def load_prompt_from_file(self, file_path: str) -> Optional[str]:
         try:

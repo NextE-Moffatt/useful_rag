@@ -14,6 +14,9 @@ load_dotenv()
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
+# 再按项目根目录显式加载一次：无论从哪个目录启动，都能读到项目自己的 .env。
+load_dotenv(PROJECT_ROOT / ".env")
+
 
 def _bool_env(name: str, default: bool = False) -> bool:
     value = os.getenv(name)

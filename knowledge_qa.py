@@ -303,7 +303,11 @@ class ProgressiveRetriever:
         self, keywords: List[str], subject_keywords: List[str] | None = None
     ) -> List[RetrievalCandidate]:
         subject_keywords = subject_keywords or []
-        index_scores = self._score_index_entries(subject_keywords or keywords)
+        # 索引用完整关键词打分：subject 关键词可能只是句子切出来的片段
+        # （例如「么人工智能」），拿它去匹配索引会一条都命中不了，
+        # 导致 PDF 类文件既没有索引分也没有内容分，结构性地排在 txt 后面。
+        index_scores = self._score_index_entries(keywords)
+        subject_hits_pool = set(subject_keywords)
         candidates: Dict[str, RetrievalCandidate] = {}
 
         for file_path in self._iter_supported_files():
@@ -316,14 +320,14 @@ class ProgressiveRetriever:
             if score:
                 reasons.append("index")
 
-            path_hit_source = subject_keywords or keywords
             path_hits = self._dedupe_contained_keywords(
-                [kw for kw in path_hit_source if kw in relative_path]
+                [kw for kw in keywords if kw in relative_path]
             )
             if path_hits:
-                multiplier = 20 if subject_keywords else 4
+                # 命中 subject 关键词的给更高权重，其余按普通路径命中计分。
                 score += sum(
-                    max(self._keyword_weight(keyword), len(keyword)) * multiplier
+                    max(self._keyword_weight(keyword), len(keyword))
+                    * (20 if keyword in subject_hits_pool else 4)
                     for keyword in path_hits
                 )
                 reasons.append("path")
@@ -1200,7 +1204,9 @@ class KnowledgeBaseQA:
 
         answer, citations, used_json = parse_answer_payload(raw_response, relevant_files)
         if not answer:
-            answer = "大模型未能生成有效回答。"
+            answer = self._llm_failure_hint()
+            citations = []
+            used_json = False
 
         logger.info(
             "生成完成: 格式=%s, 引用=%d 条", "json" if used_json else "text", len(citations)
@@ -1223,6 +1229,18 @@ class KnowledgeBaseQA:
             ],
         }
 
+    def _llm_failure_hint(self) -> str:
+        """区分「没配密钥」「客户端初始化失败」「调用失败」三种情况。"""
+
+        if self.llm_caller.init_error == "missing_api_key" or not self.llm_caller.api_key:
+            return (
+                "未配置 LLM API Key，无法生成回答。"
+                f"请在 {project_root / '.env'} 中设置 LLM_API_KEY（可参考 .env.example）。"
+            )
+        if not self.llm_caller.is_available():
+            return f"大模型客户端初始化失败：{self.llm_caller.init_error}"
+        return "大模型调用失败，未能生成回答。请检查网络、模型名称与 API Key 是否有效。"
+
     def answer_question(self, question: str) -> str:
         """
         回答用户问题
@@ -1238,27 +1256,48 @@ class KnowledgeBaseQA:
 
 
 def main():
-    """主函数，用于测试和演示"""
+    """命令行入口：单次问答，仅供调试与演示。"""
+
     import argparse
-    
+
     parser = argparse.ArgumentParser(description="基于知识库的问答系统")
-    parser.add_argument("--question", "-q", type=str, required=True, 
-                       help="用户的问题")
-    parser.add_argument("--knowledge-path", "-k", type=str, 
-                       default=os.path.join(project_root, "knowledge"),
-                       help="知识库根目录路径")
-    
+    parser.add_argument("--question", "-q", type=str, required=True,
+                        help="用户的问题")
+    parser.add_argument("--knowledge-path", "-k", type=str,
+                        default=os.path.join(project_root, "knowledge"),
+                        help="知识库根目录路径")
+
     args = parser.parse_args()
-    
-    # 创建问答系统实例
+
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+
     qa_system = KnowledgeBaseQA(knowledge_path=args.knowledge_path)
-    
+
+    # 前置检查：没有密钥或客户端起不来就直接退出，不要把整轮检索白跑一遍。
+    if not qa_system.llm_caller.is_available():
+        env_path = project_root / ".env"
+        if qa_system.llm_caller.init_error == "missing_api_key":
+            print("无法运行：未配置 LLM API Key。", file=sys.stderr)
+            print("  1) cp .env.example .env", file=sys.stderr)
+            print(f"  2) 在 {env_path} 中填写 LLM_API_KEY", file=sys.stderr)
+        else:
+            print(
+                f"无法运行：大模型客户端初始化失败 —— {qa_system.llm_caller.init_error}",
+                file=sys.stderr,
+            )
+            print("  检查 openai / httpx 版本是否匹配，以及 LLM_BASE_URL 是否可达。",
+                  file=sys.stderr)
+        sys.exit(2)
+
+    if not Path(args.knowledge_path).is_dir():
+        print(f"知识库目录不存在：{args.knowledge_path}", file=sys.stderr)
+        sys.exit(2)
+
     print(f"用户问题：{args.question}")
     print("-" * 50)
-    
-    # 回答问题
+
     answer = qa_system.answer_question(args.question)
-    
+
     print(f"回答：\n{answer}")
 
 

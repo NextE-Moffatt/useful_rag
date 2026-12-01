@@ -22,6 +22,7 @@ project_root = Path(__file__).parent
 sys.path.insert(0, str(project_root))
 
 from llm.llm_client import get_llm_caller
+from llm.answer_payload import parse_answer_payload
 
 
 logger = logging.getLogger(__name__)
@@ -1204,12 +1205,27 @@ class KnowledgeBaseQA:
 
         # 3. 生成提示词
         prompt = self.generate_answer_prompt(question, file_contents)
-        
+
         # 4. 使用大模型回答问题
-        response = self.llm_caller.call_llm(prompt=prompt)
-        
+        #    优先要求结构化 JSON 输出；部分兼容端点不支持 response_format，
+        #    此时 call_llm 返回 None，回退一次普通调用，避免整次问答直接失败。
+        raw_response = self.llm_caller.call_llm(prompt=prompt, json_mode=True)
+        if raw_response is None:
+            logger.warning("JSON 模式调用失败，回退普通调用")
+            raw_response = self.llm_caller.call_llm(prompt=prompt)
+
+        answer, citations, used_json = parse_answer_payload(raw_response, relevant_files)
+        if not answer:
+            answer = "大模型未能生成有效回答。"
+
+        logger.info(
+            "生成完成: 格式=%s, 引用=%d 条", "json" if used_json else "text", len(citations)
+        )
+
         return {
-            "answer": response if response else "大模型未能生成有效回答。",
+            "answer": answer,
+            "citations": citations,
+            "answer_format": "json" if used_json else "text",
             "relevant_files": relevant_files,
             "extracted_files": relevant_files,
             "retrieved_snippets": [

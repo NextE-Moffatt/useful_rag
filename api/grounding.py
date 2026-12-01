@@ -96,6 +96,18 @@ def read_document_text(path: Path, limit: int = 200_000) -> tuple[str, bool]:
     return value
 
 
+# 比对摘录时忽略的字符：空白、中文标点与包裹用的引号括号。
+# 故意不剔除 ASCII 的 . , - 等符号——它们在数字里有意义（12.34 与 1234 不能视为相同）。
+_IGNORED_CHARS = set(
+    " \t\r\n\u3000"
+    "，。、；：！？…·（）【】《》「」『』“”‘’"
+)
+
+
+def _normalize_for_match(text: str) -> str:
+    return "".join(char for char in text if char not in _IGNORED_CHARS)
+
+
 def verify_citations(
     *,
     answer: str,
@@ -150,8 +162,8 @@ def verify_citations(
         content, verifiable = read_document_text(target)
         if not verifiable:
             continue
-        normalized_content = "".join(content.split())
-        normalized_quote = "".join(text_ref.split())
+        normalized_content = _normalize_for_match(content)
+        normalized_quote = _normalize_for_match(text_ref)
         if normalized_quote and normalized_quote not in normalized_content:
             problems.append(f"引用摘录无法在原文中定位: {file_ref}")
 

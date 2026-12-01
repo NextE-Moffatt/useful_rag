@@ -161,6 +161,30 @@ def test_grounding_rejects_fabricated_quote():
     assert any("无法在原文中定位" in item for item in problems)
 
 
+def test_grounding_tolerates_punctuation_and_space_differences():
+    """模型抄摘录时常改标点或断行，这类差异不应判为编造。"""
+
+    problems = verify_citations(
+        answer="密码长度至少 12 位。",
+        files=["docs/policy.md"],
+        root=_KB,
+        quotes=[{"file": "docs/policy.md", "quote": "密码长度至少\n12 位"}],
+    )
+    assert problems == []
+
+
+def test_grounding_still_rejects_different_number():
+    """标点容错不能把数字差异也一起放过。"""
+
+    problems = verify_citations(
+        answer="密码长度至少 12 位。",
+        files=["docs/policy.md"],
+        root=_KB,
+        quotes=[{"file": "docs/policy.md", "quote": "密码长度至少 8 位"}],
+    )
+    assert any("无法在原文中定位" in item for item in problems)
+
+
 def test_grounding_rejects_missing_file():
     problems = verify_citations(answer="答案", files=["docs/ghost.md"], root=_KB)
     assert any("不存在" in item for item in problems)

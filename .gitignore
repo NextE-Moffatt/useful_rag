@@ -9,6 +9,9 @@ __pycache__/
 .env
 data/
 
+# 示例知识库体积大且含第三方文档，不入库
+knowledge/
+
 # 本地虚拟环境
 .venv/
 .venv*/

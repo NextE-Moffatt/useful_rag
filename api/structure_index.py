@@ -46,18 +46,28 @@ def _read_text_preview(path: Path, max_lines: int = 10, max_chars: int = 1500) -
 
 
 def _read_excel_preview(path: Path, max_rows: int = 10) -> str:
-    """Extract first sheet name + column headers + first N rows."""
-    import pandas as pd
+    """Extract first sheet name + column headers + first N rows.
+
+    优先走 Rust（calamine），单表读取在毫秒级；失败时由 extractors 回退 pandas。
+    这里不直接读全表，只取首个工作表的表头与少量数据行。
+    """
 
     try:
-        excel = pd.ExcelFile(path)
-        if not excel.sheet_names:
+        from extractors import excel_sheets
+
+        data = excel_sheets(path)
+        if not data:
             return ""
-        sheet = excel.sheet_names[0]
-        df = pd.read_excel(path, sheet_name=sheet, nrows=max_rows)
+        sheet = next(iter(data))
+        rows = data[sheet]
+        if not rows:
+            return ""
+        header = rows[0]
+        body = rows[1 : max_rows + 1]
         parts: list[str] = [f"[Sheet: {sheet}]"]
-        parts.append(f"Columns: {', '.join(str(c) for c in df.columns)}")
-        parts.append(df.head(max_rows).to_string(index=False, max_cols=8))
+        parts.append("Columns: " + ", ".join(str(cell) for cell in header[:8]))
+        for row in body:
+            parts.append(" | ".join(str(cell) for cell in row[:8]))
         return "\n".join(parts)[:2000]
     except Exception:
         return ""

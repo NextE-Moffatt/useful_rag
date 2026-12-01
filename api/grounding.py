@@ -8,8 +8,6 @@
 from __future__ import annotations
 
 import logging
-import subprocess
-import tempfile
 from pathlib import Path
 from typing import Iterable, Optional
 
@@ -43,37 +41,19 @@ def _read_text_file(path: Path, limit: int) -> tuple[str, bool]:
 
 
 def _read_pdf_text(path: Path, limit: int) -> tuple[str, bool]:
-    """优先用 pdftotext（快），不可用时退回 pdfplumber（慢但纯 Python）。"""
+    """与检索侧共用同一套抽取实现（Rust 优先，失败回退 pdfplumber）。"""
 
     try:
-        with tempfile.NamedTemporaryFile(suffix=".txt", delete=True) as tmp:
-            result = subprocess.run(
-                ["pdftotext", "-layout", str(path), tmp.name],
-                capture_output=True,
-                timeout=30,
-            )
-            if result.returncode == 0:
-                with open(tmp.name, "r", encoding="utf-8", errors="ignore") as handle:
-                    return handle.read(limit), True
-    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
-        pass
+        from extractors import pdf_text
 
-    try:
-        import pdfplumber
-
-        chunks: list[str] = []
-        total = 0
-        with pdfplumber.open(path) as pdf:
-            for page in pdf.pages:
-                text = page.extract_text() or ""
-                chunks.append(text)
-                total += len(text)
-                if total >= limit:
-                    break
-        return "\n".join(chunks)[:limit], True
+        text = pdf_text(path)
     except Exception as exc:  # pragma: no cover - 依赖外部解析器
         logger.debug("PDF 文本读取失败 %s: %s", path, exc)
         return "", False
+
+    if not text:
+        return "", False
+    return text[:limit], True
 
 
 def read_document_text(path: Path, limit: int = 200_000) -> tuple[str, bool]:

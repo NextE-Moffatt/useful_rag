@@ -1,0 +1,13 @@
+[build-system]
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "ragnative"
+version = "0.1.0"
+description = "文档文本抽取的 Rust 扩展（PDF / Excel）"
+requires-python = ">=3.12"
+classifiers = ["Programming Language :: Rust"]
+
+[tool.maturin]
+module-name = "_ragnative"

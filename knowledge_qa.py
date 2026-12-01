@@ -9,18 +9,17 @@ import os
 import sys
 import re
 import logging
-import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Any, Iterable
 import pandas as pd
-import pdfplumber
 
 # 添加项目根目录到Python路径
 project_root = Path(__file__).parent
 sys.path.insert(0, str(project_root))
 
+from extractors import pdf_text
 from llm.llm_client import get_llm_caller
 from llm.answer_payload import parse_answer_payload
 
@@ -1007,38 +1006,23 @@ class ProgressiveRetriever:
         )
 
     def _extract_pdf_to_temp_text(self, file_path: Path) -> Path | None:
-        temp_file = tempfile.NamedTemporaryFile(
-            mode="w", suffix=".txt", encoding="utf-8", delete=False
-        )
-        temp_path = Path(temp_file.name)
-        temp_file.close()
+        """把 PDF 抽成临时文本文件。
 
-        try:
-            result = subprocess.run(
-                ["pdftotext", "-layout", str(file_path), str(temp_path)],
-                capture_output=True,
-                text=True,
-                timeout=60,
+        抽取走 ``extractors.pdf_text``：Rust 扩展优先，失败回退 pdfplumber。
+        原生路径不带页码标记，回退路径会写入 ``[第N页]``，因此引用粒度可能不同。
+        """
+
+        text = pdf_text(file_path)
+        if text and text.strip():
+            temp_file = tempfile.NamedTemporaryFile(
+                mode="w", suffix=".txt", encoding="utf-8", delete=False
             )
-            if result.returncode == 0:
-                return temp_path
-        except (FileNotFoundError, subprocess.SubprocessError):
-            pass
+            with temp_file:
+                temp_file.write(text)
+            return Path(temp_file.name)
 
-        try:
-            with temp_path.open("w", encoding="utf-8") as handle:
-                with pdfplumber.open(file_path) as pdf:
-                    for page_num, page in enumerate(pdf.pages, 1):
-                        text = page.extract_text() or ""
-                        if text:
-                            handle.write(f"\n[第{page_num}页]\n{text}\n")
-            return temp_path
-        except Exception:
-            try:
-                temp_path.unlink()
-            except OSError:
-                pass
-            return None
+        logger.warning("PDF 抽取未获得文本: %s", file_path)
+        return None
 
     def _fallback_previews(
         self, candidates: List[RetrievalCandidate]

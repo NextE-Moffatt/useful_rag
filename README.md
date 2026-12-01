@@ -172,6 +172,45 @@ async with AsyncRAGClient("http://127.0.0.1:8000", api_key="...") as client:
 
 ---
 
+## 文档解析加速（Rust 扩展）
+
+PDF 与 Excel 的文本抽取由 `native/` 下的 Rust 扩展提供，经 PyO3 编译成进程内模块 `_ragnative`。
+
+| 场景 | 纯 Python | Rust 扩展 | 提升 |
+|---|---|---|---|
+| 财报 PDF（0.2MB / 11 页） | 0.31~0.45s | 0.03s | **10~15x** |
+| 行业报告 PDF（2~15MB） | 0.4~1.7s | 0.08~0.32s | **2~6x** |
+| 全部 17 份样例（129MB） | 30.4s | 5.0s | **6.1x** |
+| Excel（0.9MB × 4） | 10~11ms | 0.8ms | **约 12x** |
+
+数据由 `python native/bench.py` 在本机复现。中文抽取质量与 pdfplumber 对齐（同一文件汉字数完全一致，有测试守着）。
+
+### 构建
+
+```bash
+pip install maturin
+cd native
+maturin build --release --out dist
+pip install dist/*.whl
+```
+
+需要 rustc ≥ 1.88，`native/rust-toolchain.toml` 已固定版本，无需改动全局工具链。
+
+### 回退机制
+
+扩展是**可选加速**，不是必需依赖。以下情况会自动回到纯 Python（pdfplumber / pandas），服务不受影响：
+
+- 未安装扩展（`import _ragnative` 失败）
+- 抽取抛错或内容过少（扫描件、加密 PDF）
+- 显式设置 `DOC_EXTRACTOR=python` 强制回退
+
+两处已知差异：
+
+- **页码**：原生路径不带页码标记，回退路径会写 `[第N页]`。因此引用的位置粒度取决于实际命中的后端。
+- **个别文件**：`pdf-extract` 对某些非 Identity-H 字体编码的 PDF 会失败（样例库中 2/17），这些文件走回退路径；其中一份回退耗时约 18s，是当前最慢的单项。
+
+---
+
 ## 配置
 
 | 变量 | 说明 | 默认 |
@@ -186,6 +225,7 @@ async with AsyncRAGClient("http://127.0.0.1:8000", api_key="...") as client:
 | `LLM_BASE_URL` | OpenAI 兼容接口 | DashScope 兼容端点 |
 | `LLM_API_KEY` | 大模型密钥 | 无（缺失即启动失败） |
 | `API_ALLOW_NO_LLM` | 允许无 LLM 启动（问答会降级） | `false` |
+| `DOC_EXTRACTOR` | 文档解析后端：`auto` / `python` | `auto` |
 | `MINIO_ENDPOINT` / `MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY` | 对象存储（可选） | `127.0.0.1:9000` / `minioadmin` |
 
 ---

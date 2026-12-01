@@ -13,3 +13,9 @@ data/
 .venv/
 .venv*/
 .DS_Store
+
+# Rust 扩展的编译产物
+native/target/
+native/dist/
+*.so
+*.pyd

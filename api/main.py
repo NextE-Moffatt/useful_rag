@@ -16,7 +16,6 @@ from .schemas import (
     DataStructureResponse,
     DataStructureUpdateRequest,
     FileListResponse,
-    FileNode,
     FileRenameRequest,
     FileUploadResponse,
     FolderCreateRequest,

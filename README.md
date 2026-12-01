@@ -26,12 +26,23 @@
 ├── prompts/qa_prompt.txt  # 生成提示词
 ├── tests/                 # 回归测试
 ├── .agent/skills/         # 检索 Skill 的定义与参考资料（文档性质）
-└── knowledge/             # 示例知识库（随仓库提供；生产中建议单独挂载）
+└── knowledge/             # 知识库目录（需自备，不入库）
 ```
 
 ---
 
 ## 快速开始
+
+### 0. 准备知识库
+
+仓库不含示例数据（体积大且多为第三方文档）。把你自己的文档放进 `knowledge/`，按目录组织即可：
+
+```bash
+mkdir -p knowledge/
+# 把 PDF / Excel / Markdown 放进去，可以自由分子目录
+```
+
+目录结构建议：每个子目录放一份 `data_structure.md` 说明用途，检索会先读它做导航。不写也能跑，只是退化为按文件名与内容匹配。
 
 ### 1. 配置
 
@@ -72,7 +83,7 @@ python -c "from api.main import run_api; run_api()"
 docker compose up -d
 ```
 
-`knowledge/` 以只读方式挂载，索引产物写入 `data/index/`，不会回写知识库目录。
+`knowledge/` 以只读方式挂载，索引产物写入 `data/index/`，不会回写知识库目录。请先按「步骤 0」准备好本地 `knowledge/`。
 
 ---
 

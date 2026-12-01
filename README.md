@@ -26,7 +26,7 @@
 ├── prompts/qa_prompt.txt  # 生成提示词
 ├── tests/                 # 回归测试
 ├── .agent/skills/         # 检索 Skill 的定义与参考资料（文档性质）
-└── knowledge/             # 示例知识库（不入库，运行时挂载）
+└── knowledge/             # 示例知识库（随仓库提供；生产中建议单独挂载）
 ```
 
 ---

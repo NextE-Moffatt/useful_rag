@@ -231,6 +231,60 @@ pip install dist/*.whl
 
 ---
 
+## 扫描件 OCR
+
+有些 PDF 整页是图片（影印件、扫描报告），没有文字层，常规抽取只能得到 0 字符。这类文件会走 OCR，识别结果带 `[第N页]` 标记，因此引用可以落到具体页码。
+
+两个后端，自动选择、失败降级：
+
+| 后端 | 说明 | 实测速度 | 依赖 |
+|---|---|---|---|
+| `glm` | **GLM-OCR**（智谱 0.9B 多模态 OCR，MIT 协议），走 OpenAI 兼容视觉接口 | 文档标称 ~1.5s/页（4GB 显存） | 一个本地模型服务 |
+| `paddle` | **PaddleOCR**（PP-OCR），纯 CPU，零服务 | 本项目实测约 20s/页（M4 CPU） | `paddlepaddle` + `paddleocr` |
+
+GLM-OCR 的版面分析环节本身用的就是 PP-DocLayout（PaddleOCR 家族），所以两者可以理解为「语义识别 + 版面检测」的分工。
+
+### 部署 GLM-OCR（推荐）
+
+三种方式都通过同一个 OpenAI 兼容接口访问，只需改 `OCR_BASE_URL`：
+
+```bash
+# 方式一：Ollama（Mac / 无 GPU 最省事）
+ollama pull glm-ocr
+ollama serve                      # 默认 127.0.0.1:11434
+# OCR_BASE_URL=http://127.0.0.1:11434/v1
+
+# 方式二：vLLM（Linux + GPU，吞吐最高）
+vllm serve zai-org/GLM-OCR --port 8080
+# OCR_BASE_URL=http://127.0.0.1:8080/v1
+
+# 方式三：SGLang
+sglang serve --model zai-org/GLM-OCR --port 8080
+```
+
+### 不装模型：纯 CPU 兜底
+
+```bash
+pip install ".[ocr-paddle]"        # 或 pip install paddlepaddle paddleocr pypdfium2
+# OCR_BACKEND=paddle
+```
+
+### 预计算缓存（建议）
+
+OCR 很慢，建议提前跑一遍把结果写进缓存，在线问答直接命中：
+
+```bash
+python ocr.py knowledge/ -r                # 递归处理全部 PDF
+python ocr.py path/to/scan.pdf --max-pages 44
+python ocr.py knowledge/ -r --backend paddle
+```
+
+缓存键包含文件 mtime 与页数上限，文件变更会自动失效。缓存目录默认 `data/ocr/`。
+
+> 默认只 OCR 前 `OCR_MAX_PAGES=10` 页，避免单次请求被整本扫描件拖住。需要全文检索时用上面的 CLI 预计算。
+
+---
+
 ## 配置
 
 | 变量 | 说明 | 默认 |
@@ -246,6 +300,12 @@ pip install dist/*.whl
 | `LLM_API_KEY` | 大模型密钥 | 无（缺失即启动失败） |
 | `API_ALLOW_NO_LLM` | 允许无 LLM 启动（问答会降级） | `false` |
 | `DOC_EXTRACTOR` | 文档解析后端：`auto` / `python` | `auto` |
+| `LLM_MAX_TOKENS` | 输出上限，推理模型建议留空由服务端决定 | 空 |
+| `OCR_BACKEND` | OCR 后端：`auto` / `glm` / `paddle` / `none` | `auto` |
+| `OCR_BASE_URL` | GLM-OCR 的 OpenAI 兼容地址 | `http://127.0.0.1:11434/v1` |
+| `OCR_MODEL` | 模型名 | `glm-ocr` |
+| `OCR_MAX_PAGES` | 单次最多 OCR 页数 | `10` |
+| `OCR_CACHE_DIR` | OCR 结果缓存目录 | `./data/ocr` |
 | `MINIO_ENDPOINT` / `MINIO_ACCESS_KEY` / `MINIO_SECRET_KEY` | 对象存储（可选） | `127.0.0.1:9000` / `minioadmin` |
 
 ---
@@ -270,7 +330,7 @@ python -m pytest tests -q
 - **单知识库**：服务启动时绑定一个默认知识库，暂不支持多租户。
 - **PDF 页码粒度**：走 `pdftotext` 时引用位置是"行号"；走 `pdfplumber` 回退路径才有页码标记。
 - **无缓存**：同一文件每次提问都会重新抽取文本。
-- **扫描版 PDF 无法检索**：项目不含 OCR。整页为图片的 PDF（如影印版报告）抽不出文本，系统会如实拒答而不是编造内容。
+- **扫描件 OCR 有页数上限**：默认只处理前 10 页，且 PaddleOCR 在 CPU 上约 20 秒/页，整本扫描件建议先用 `python ocr.py` 预计算，或部署 GLM-OCR。
 - **结构化引用依赖模型遵循格式**：模型改用纯文本回答时，摘录级校验自动失效，只保留文件存在性校验。
 - **引用未随接口返回**：`citations` 目前只用于内部校验，接口响应只有 `answer` 文本（其中的来源标注由模型写在正文里）。
 

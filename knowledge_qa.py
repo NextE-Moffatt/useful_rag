@@ -1239,6 +1239,11 @@ class KnowledgeBaseQA:
             )
         if not self.llm_caller.is_available():
             return f"大模型客户端初始化失败：{self.llm_caller.init_error}"
+        if self.llm_caller.last_finish_reason == "length":
+            return (
+                "模型输出被长度限制截断，未得到完整答案。"
+                "请调大 LLM_MAX_TOKENS（推理模型需要为推理过程预留余量）。"
+            )
         return "大模型调用失败，未能生成回答。请检查网络、模型名称与 API Key 是否有效。"
 
     def answer_question(self, question: str) -> str:

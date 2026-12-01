@@ -90,22 +90,60 @@ def _pdf_text_python(path: Path) -> str:
 def pdf_text(path: str | Path) -> str:
     """抽取 PDF 全文。
 
-    Rust 路径返回的文本不带页码标记（与 pdftotext 一致）；Python 回退会插入
-    ``[第N页]``，因此引用粒度为「页」还是「行号」取决于命中的后端。
+    顺序：Rust 扩展 → pdfplumber → OCR（仅当两者都拿不到文本时）。
+
+    Rust / pdfplumber 返回的文本不带页码标记（pdfplumber 回退会插入 ``[第N页]``）；
+    OCR 路径一定带页码标记。引用粒度因此取决于实际命中的后端。
     """
 
     file_path = Path(path)
     if not file_path.exists():
         return ""
 
+    text = ""
     if native_available():
-        text = _call_native(_ragnative.pdf_text, str(file_path))
+        text = _call_native(_ragnative.pdf_text, str(file_path)) or ""
         if text and len(text.strip()) >= _MIN_USEFUL_CHARS:
             return text
-        if text is not None:
+        if text is not None and text.strip():
             logger.info("Rust 抽取内容过少，回退 Python: %s", file_path.name)
 
-    return _pdf_text_python(file_path)
+    text = _pdf_text_python(file_path)
+    if len(text.strip()) >= _MIN_USEFUL_CHARS:
+        return text
+
+    # 到这里说明是扫描件（整页图片、无文字层），交给 OCR。
+    ocr_text = _ocr_fallback(file_path)
+    return ocr_text or text
+
+
+def _ocr_fallback(file_path: Path) -> str:
+    """扫描件兜底。OCR 很慢，所以只依赖缓存 + 页数上限，异常一律吞掉。"""
+
+    try:
+        import ocr
+    except ImportError:
+        return ""
+
+    if not ocr.available():
+        logger.info("未配置 OCR 后端，跳过扫描件: %s", file_path.name)
+        return ""
+
+    try:
+        outcome = ocr.ocr_pdf(file_path)
+    except Exception as exc:  # OCR 失败不能让整次检索崩掉
+        logger.warning("OCR 失败 %s: %s", file_path.name, exc)
+        return ""
+
+    if outcome.text.strip():
+        logger.info(
+            "OCR 命中: %s (%s, %d 页%s)",
+            file_path.name,
+            outcome.backend,
+            outcome.pages,
+            ", 缓存" if outcome.from_cache else "",
+        )
+    return outcome.text
 
 
 def excel_sheets(path: str | Path) -> Optional[dict[str, list[list[str]]]]:

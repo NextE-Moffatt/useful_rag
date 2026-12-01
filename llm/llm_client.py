@@ -24,6 +24,20 @@ DEFAULT_CONNECT_TIMEOUT_SECONDS = 5.0
 DEFAULT_MAX_RETRIES = 2
 
 
+def _env_max_tokens() -> Optional[int]:
+    """读取 LLM_MAX_TOKENS；未配置则返回 None，由服务端决定上限。"""
+
+    raw = os.getenv("LLM_MAX_TOKENS", "").strip()
+    if not raw:
+        return None
+    try:
+        value = int(raw)
+    except ValueError:
+        logger.warning("LLM_MAX_TOKENS 不是整数，忽略: %s", raw)
+        return None
+    return value if value > 0 else None
+
+
 class LLMCaller:
     """LLM 调用模块，用于调用大模型 API。"""
 
@@ -42,6 +56,7 @@ class LLMCaller:
         )
 
         self.init_error: Optional[str] = None
+        self.last_finish_reason: str = ""
         self.client = self._initialize_client()
 
         if self.test_on_init and self.client:
@@ -88,13 +103,17 @@ class LLMCaller:
         prompt: str,
         system_prompt: Optional[str] = None,
         temperature: float = 0.1,
-        max_tokens: Optional[int] = 2000,
+        max_tokens: Optional[int] = None,
         json_mode: bool = False,
     ) -> Optional[str]:
         """调用大模型。
 
         ``temperature`` / ``max_tokens`` / ``response_format`` 都是请求的顶层参数，
-        不能塞进 message 对象里——之前那样写会被服务端忽略或直接报错。
+        不能塞进 message 对象里。
+
+        ``max_tokens`` 默认不传，交给服务端决定——推理模型（如 deepseek-flash）
+        会先消耗几千 token 在推理上，钉死一个偏小的值会让正文被截断成半截 JSON。
+        只有在显式指定且真的被截断时，才自动放宽预算重试一次。
         """
 
         if not self.client:
@@ -106,21 +125,38 @@ class LLMCaller:
             messages.append({"role": "system", "content": system_prompt})
         messages.append({"role": "user", "content": prompt})
 
+        budget = max_tokens or _env_max_tokens()
         payload: dict[str, Any] = {
             "model": self.model,
             "messages": messages,
             "temperature": temperature,
         }
-        if max_tokens:
-            payload["max_tokens"] = max_tokens
+        if budget:
+            payload["max_tokens"] = budget
         if json_mode:
             payload["response_format"] = {"type": "json_object"}
 
         try:
             response = self.client.chat.completions.create(**payload)
-            content = response.choices[0].message.content or ""
+            choice = response.choices[0]
+            self.last_finish_reason = choice.finish_reason or ""
+            content = choice.message.content or ""
+
+            if self.last_finish_reason == "length":
+                logger.warning("模型输出被截断（finish_reason=length）")
+                if budget:
+                    payload["max_tokens"] = max(budget * 2, 4096)
+                    logger.info("按 max_tokens=%s 重试一次", payload["max_tokens"])
+                    response = self.client.chat.completions.create(**payload)
+                    choice = response.choices[0]
+                    self.last_finish_reason = choice.finish_reason or ""
+                    content = choice.message.content or ""
+
             logger.debug(
-                "LLM 调用成功 - 输入 %d 字符, 输出 %d 字符", len(prompt), len(content)
+                "LLM 调用成功 - 输入 %d 字符, 输出 %d 字符, finish=%s",
+                len(prompt),
+                len(content),
+                self.last_finish_reason,
             )
             return content
         except Exception as exc:

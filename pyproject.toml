@@ -19,6 +19,10 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0.0"]
+# 扫描件 OCR：GLM-OCR 走 OpenAI 兼容接口，只需渲染 PDF 页
+ocr-glm = ["pypdfium2>=4.30.0"]
+# 纯本地 CPU OCR（体积较大）
+ocr-paddle = ["pypdfium2>=4.30.0", "paddleocr>=3.0.0", "paddlepaddle>=3.0.0"]
 
 [project.scripts]
 rag-qa = "knowledge_qa:main"

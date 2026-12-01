@@ -31,9 +31,13 @@ class Settings:
     port: int
     data_dir: Path
     database_path: Path
+    index_dir: Path
     local_knowledge_dir: Path
     knowledge_root: Path
     default_knowledge_base_id: str
+    api_key: Optional[str]
+    require_auth: bool
+    allow_no_llm: bool
     minio_cache_dir: Path
     minio_endpoint: Optional[str]
     minio_access_key: Optional[str]
@@ -43,6 +47,7 @@ class Settings:
 
 def get_settings() -> Settings:
     data_dir = Path(os.getenv("API_DATA_DIR", PROJECT_ROOT / "data")).expanduser()
+    api_key = os.getenv("API_KEY") or None
 
     return Settings(
         app_name=os.getenv("API_APP_NAME", "Knowledge QA API"),
@@ -52,6 +57,8 @@ def get_settings() -> Settings:
         database_path=Path(
             os.getenv("API_DATABASE_PATH", data_dir / "app.sqlite3")
         ).expanduser(),
+        # 索引产物不再写回知识库目录，避免与只读挂载冲突。
+        index_dir=Path(os.getenv("API_INDEX_DIR", data_dir / "index")).expanduser(),
         local_knowledge_dir=Path(
             os.getenv("API_LOCAL_KNOWLEDGE_DIR", data_dir / "knowledge")
         ).expanduser(),
@@ -59,6 +66,9 @@ def get_settings() -> Settings:
             os.getenv("API_DEFAULT_KNOWLEDGE_PATH", PROJECT_ROOT / "knowledge")
         ).expanduser(),
         default_knowledge_base_id=os.getenv("API_DEFAULT_KNOWLEDGE_BASE_ID", "default"),
+        api_key=api_key,
+        require_auth=_bool_env("API_REQUIRE_AUTH", bool(api_key)),
+        allow_no_llm=_bool_env("API_ALLOW_NO_LLM", False),
         minio_cache_dir=Path(
             os.getenv("API_MINIO_CACHE_DIR", data_dir / "minio_cache")
         ).expanduser(),
@@ -67,3 +77,28 @@ def get_settings() -> Settings:
         minio_secret_key=os.getenv("MINIO_SECRET_KEY"),
         minio_secure=_bool_env("MINIO_SECURE", False),
     )
+
+
+def validate_runtime(settings: Settings) -> None:
+    """Fail fast at startup instead of degrading to a silent default.
+
+    没有 API Key 就不允许对外提供写操作；没有 LLM Key 就无法生成答案。
+    两种情况都必须显式报错，而不是让服务带着错误配置继续运行。
+    """
+
+    problems: list[str] = []
+
+    if settings.require_auth and not settings.api_key:
+        problems.append(
+            "API_REQUIRE_AUTH 已开启但未设置 API_KEY；"
+            "请设置 API_KEY，或将 API_REQUIRE_AUTH=false 用于本地调试。"
+        )
+
+    if not os.getenv("LLM_API_KEY") and not settings.allow_no_llm:
+        problems.append(
+            "未设置 LLM_API_KEY；服务无法生成答案。"
+            "请配置 LLM_API_KEY，或设置 API_ALLOW_NO_LLM=true 以显式允许降级运行。"
+        )
+
+    if problems:
+        raise RuntimeError("启动配置校验失败：\n- " + "\n- ".join(problems))

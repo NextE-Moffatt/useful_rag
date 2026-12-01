@@ -7,6 +7,10 @@ services:
       API_PORT: 8000
       API_DATA_DIR: /app/data
       API_DEFAULT_KNOWLEDGE_PATH: /app/knowledge
+      # 索引写在 /app/data/index，知识库保持只读挂载。
+      API_INDEX_DIR: /app/data/index
+      API_KEY: ${API_KEY:-}
+      API_REQUIRE_AUTH: ${API_REQUIRE_AUTH:-true}
       LLM_MODEL: ${LLM_MODEL:-qwen3-max-2026-01-23}
       LLM_BASE_URL: ${LLM_BASE_URL:-https://dashscope.aliyuncs.com/compatible-mode/v1}
       LLM_API_KEY: ${LLM_API_KEY:-}

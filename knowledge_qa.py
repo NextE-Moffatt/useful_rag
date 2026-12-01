@@ -8,6 +8,7 @@
 import os
 import sys
 import re
+import logging
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -20,7 +21,10 @@ import pdfplumber
 project_root = Path(__file__).parent
 sys.path.insert(0, str(project_root))
 
-from llm.llm_client import LLMCaller
+from llm.llm_client import get_llm_caller
+
+
+logger = logging.getLogger(__name__)
 
 
 SUPPORTED_RETRIEVAL_EXTENSIONS = {
@@ -83,8 +87,10 @@ class ProgressiveRetriever:
     MAX_SNIPPET_CHARS = 3000
     MAX_EXCEL_ROWS = 200
 
-    def __init__(self, knowledge_path: str):
+    def __init__(self, knowledge_path: str, index_path: str | None = None):
         self.knowledge_path = Path(knowledge_path)
+        # 索引可以放在知识库之外的叠加目录（例如只读挂载场景）。
+        self.index_path = Path(index_path) if index_path else None
 
     def retrieve(self, question: str) -> List[RetrievedSnippet]:
         keywords = self._extract_keywords(question)
@@ -364,10 +370,32 @@ class ProgressiveRetriever:
         parts = [part for part in re.split(r"[\s_\-]+", stem) if part]
         return bool(parts) and all(part in compact_keywords for part in parts)
 
+    def _iter_index_files(self) -> List[tuple[Path, Path]]:
+        """返回 (索引文件路径, 该索引对应的知识库目录)。
+
+        索引文件优先从叠加索引目录读取（``index_path``），这样知识库目录可以
+        保持只读；只有当叠加目录里没有任何索引时，才回退到知识库内部的历史
+        索引文件，保证老部署不改配置也能继续工作。
+        """
+
+        if self.index_path is not None and self.index_path.exists():
+            overlay = list(self.index_path.rglob("data_structure.md"))
+            if overlay:
+                pairs: List[tuple[Path, Path]] = []
+                for index_file in overlay:
+                    try:
+                        relative = index_file.parent.relative_to(self.index_path)
+                    except ValueError:
+                        continue
+                    pairs.append((index_file, self.knowledge_path / relative))
+                return pairs
+
+        return [(index_file, index_file.parent) for index_file in self.knowledge_path.rglob("data_structure.md")]
+
     def _score_index_entries(self, keywords: List[str]) -> Dict[str, int]:
         scores: Dict[str, int] = {}
 
-        for index_file in self.knowledge_path.rglob("data_structure.md"):
+        for index_file, knowledge_dir in self._iter_index_files():
             try:
                 lines = index_file.read_text(encoding="utf-8").splitlines()
             except UnicodeDecodeError:
@@ -392,7 +420,7 @@ class ProgressiveRetriever:
                 if not hit_count:
                     continue
 
-                item_path = index_file.parent / item_name
+                item_path = knowledge_dir / item_name
                 if item_path.is_file() and item_path.suffix.lower() in SUPPORTED_RETRIEVAL_EXTENSIONS:
                     scores[str(item_path)] = scores.get(str(item_path), 0) + hit_count * 10
                 elif item_path.is_dir():
@@ -986,7 +1014,7 @@ class ProgressiveRetriever:
 
         try:
             result = subprocess.run(
-                ["pdftotext", str(file_path), str(temp_path)],
+                ["pdftotext", "-layout", str(file_path), str(temp_path)],
                 capture_output=True,
                 text=True,
                 timeout=60,
@@ -1069,130 +1097,22 @@ class ProgressiveRetriever:
         return 1
 
 
-class SimpleFileProcessor:
-    """简化版文件处理器"""
-    
-    @staticmethod
-    def extract_text_from_file(file_path: str) -> str:
-        """
-        从文件中提取文本内容
-        
-        Args:
-            file_path: 文件路径
-            
-        Returns:
-            提取的文本内容
-        """
-        file_ext = Path(file_path).suffix.lower()
-        
-        try:
-            if file_ext == '.pdf':
-                return SimpleFileProcessor._extract_text_from_pdf(file_path)
-            elif file_ext in ['.xlsx', '.xls']:
-                return SimpleFileProcessor._extract_text_from_excel(file_path)
-            elif file_ext in ['.txt', '.md']:
-                return SimpleFileProcessor._extract_text_from_text(file_path)
-            else:
-                # 对于其他类型的文件，尝试作为文本文件读取
-                return SimpleFileProcessor._extract_text_from_text(file_path)
-        except Exception as e:
-            print(f"提取文件内容失败 {file_path}: {str(e)}")
-            return ""
-    
-    @staticmethod
-    def _extract_text_from_pdf(file_path: str) -> str:
-        """从PDF文件提取文本"""
-        text_parts = []
-        
-        try:
-            with pdfplumber.open(file_path) as pdf:
-                for page_num, page in enumerate(pdf.pages, 1):
-                    text = page.extract_text()
-                    if text:
-                        text_parts.append(f"[第{page_num}页]\n{text}")
-        except Exception as e:
-            print(f"PDF处理失败 {file_path}: {str(e)}")
-            return ""
-        
-        return "\n".join(text_parts)
-    
-    @staticmethod
-    def _extract_text_from_excel(file_path: str) -> str:
-        """从Excel文件提取文本"""
-        text_parts = []
-        
-        try:
-            # 读取Excel文件的所有工作表
-            excel_file = pd.ExcelFile(file_path)
-            
-            for sheet_name in excel_file.sheet_names:
-                df = pd.read_excel(file_path, sheet_name=sheet_name)
-                
-                # 添加工作表名称
-                text_parts.append(f"[工作表: {sheet_name}]")
-                
-                # 添加前几行数据作为预览
-                text_parts.append(df.head(20).to_string())
-                
-        except Exception as e:
-            print(f"Excel处理失败 {file_path}: {str(e)}")
-            return ""
-        
-        return "\n".join(text_parts)
-    
-    @staticmethod
-    def _extract_text_from_text(file_path: str) -> str:
-        """从文本文件提取文本"""
-        try:
-            # 尝试UTF-8编码
-            with open(file_path, 'r', encoding='utf-8') as f:
-                return f.read()
-        except UnicodeDecodeError:
-            try:
-                # 尝试GBK编码
-                with open(file_path, 'r', encoding='gbk') as f:
-                    return f.read()
-            except Exception:
-                return ""
-
-
 class KnowledgeBaseQA:
     """基于知识库的问答系统"""
     
-    def __init__(self, knowledge_path: str = None):
+    def __init__(self, knowledge_path: str = None, index_path: str = None):
         """
         初始化问答系统
-        
+
         Args:
             knowledge_path: 知识库根目录路径
+            index_path: 索引文件所在目录（可为空，为空时读知识库内的索引）
         """
         self.knowledge_path = knowledge_path or os.path.join(project_root, "knowledge")
-        self.llm_caller = LLMCaller()
-        self.retriever = ProgressiveRetriever(self.knowledge_path)
-    
-    def extract_file_contents(self, file_paths: List[str]) -> List[Dict[str, str]]:
-        """
-        提取多个文件的内容
-        
-        Args:
-            file_paths: 文件路径列表
-            
-        Returns:
-            包含文件内容的字典列表
-        """
-        extracted_contents = []
-        
-        for file_path in file_paths:
-            content = SimpleFileProcessor.extract_text_from_file(file_path)
-            
-            if content.strip():  # 只添加有内容的文件
-                extracted_contents.append({
-                    "file_path": file_path,
-                    "content": content[:4000],  # 限制内容长度
-                    "file_type": Path(file_path).suffix.lower()
-                })
-        
-        return extracted_contents
+        self.index_path = index_path
+        self.llm_caller = get_llm_caller()
+        self.retriever = ProgressiveRetriever(self.knowledge_path, index_path)
+
     
     def generate_answer_prompt(self, question: str, file_contents: List[Dict[str, str]]) -> str:
         """
@@ -1249,7 +1169,7 @@ class KnowledgeBaseQA:
             包含回答和来源文件的字典
         """
         # 1. 渐进式检索相关片段
-        print(f"正在渐进式检索与问题相关的上下文: {question}")
+        logger.info("正在渐进式检索与问题相关的上下文: %s", question)
         snippets = self.retriever.retrieve(question)
 
         if not snippets:
@@ -1264,12 +1184,12 @@ class KnowledgeBaseQA:
         seen_files = set()
         file_contents = []
 
-        print(f"找到 {len(snippets)} 个相关上下文片段")
+        logger.info("找到 %d 个相关上下文片段", len(snippets))
         for idx, snippet in enumerate(snippets, 1):
             if snippet.file_path not in seen_files:
                 relevant_files.append(snippet.file_path)
                 seen_files.add(snippet.file_path)
-            print(f"  - {snippet.file_path} ({snippet.location})")
+            logger.debug("  - %s (%s)", snippet.file_path, snippet.location)
             file_contents.append(
                 {
                     "file_path": snippet.file_path,

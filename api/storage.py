@@ -36,33 +36,32 @@ def _safe_relative_path(path: str | None, fallback_name: str = "") -> str:
     return str(PurePosixPath(*parts))
 
 
-def _describe_path(path: Path) -> str:
-    if path.is_dir():
-        return f"Contains knowledge files under {path.name}."
-    suffix = path.suffix.lower()
-    if suffix in {".xlsx", ".xls"}:
-        return f"Excel data file named {path.name}."
-    if suffix == ".pdf":
-        return f"PDF document named {path.name}."
-    if suffix in {".md", ".txt"}:
-        return f"Text knowledge document named {path.name}."
-    return f"Knowledge file named {path.name}."
-
-
 def rebuild_data_structure(
     root: Path,
     base: Path | None = None,
     *,
     llm_caller=None,
+    index_root: Path | None = None,
 ) -> list[str]:
     """Generate lightweight data_structure.md files for every folder under `root`.
 
     If `base` is given, generated file paths are relative to `base` (the knowledge
     base root), so callers can rebuild a subtree while keeping paths consistent.
+
+    If `index_root` is given, index files are written into that overlay directory
+    instead of back into the knowledge directory. This keeps the knowledge mount
+    read-only and avoids polluting user data with generated files.
     """
     generated: list[str] = []
+    # 统一解析为真实路径，避免 /var 与 /private/var 这类同目录异名导致 relative_to 失败。
+    root = root.resolve()
     if not root.exists():
         root.mkdir(parents=True, exist_ok=True)
+
+    base = (base or root).resolve()
+    if index_root is not None:
+        index_root = index_root.resolve()
+        index_root.mkdir(parents=True, exist_ok=True)
 
     from .structure_index import describe_path_with_llm
 
@@ -83,9 +82,15 @@ def rebuild_data_structure(
             lines.append(f"- {display_name}")
             lines.append(f"- 用途：{describe_path_with_llm(child, llm_caller)}")
 
-        target = current / "data_structure.md"
+        if index_root is None:
+            target = current / "data_structure.md"
+        else:
+            relative_dir = current.relative_to(base)
+            target = index_root / relative_dir / "data_structure.md"
+
+        target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        generated.append(str(target.relative_to(base or root)))
+        generated.append(str(target.relative_to(index_root or base)))
 
     return generated
 
@@ -97,6 +102,8 @@ class StorageManager:
         self.settings = settings
         self.settings.local_knowledge_dir.mkdir(parents=True, exist_ok=True)
         self.settings.minio_cache_dir.mkdir(parents=True, exist_ok=True)
+        self.index_dir = settings.index_dir
+        self.index_dir.mkdir(parents=True, exist_ok=True)
 
     def materialize(self, knowledge_base: dict) -> Path:
         if knowledge_base["storage_type"] == "local":
@@ -162,15 +169,23 @@ class StorageManager:
         except Exception:
             return None
 
-    def rebuild_index(self, knowledge_base: dict) -> list[str]:
+    def rebuild_index(self, knowledge_base: dict, target: Path | None = None) -> list[str]:
+        """Rebuild index files into the overlay directory (never into knowledge)."""
+
         local_root = self.materialize(knowledge_base)
+        target = target or local_root
         llm_caller = self._get_llm_caller()
-        generated = rebuild_data_structure(local_root, local_root, llm_caller=llm_caller)
+        generated = rebuild_data_structure(
+            target,
+            local_root,
+            llm_caller=llm_caller,
+            index_root=self.index_dir,
+        )
         if knowledge_base["storage_type"] == "minio":
             client = self._minio_client()
             bucket = knowledge_base["minio_bucket"]
             for relative_path in generated:
-                source = local_root / relative_path
+                source = self.index_dir / relative_path
                 object_name = self._minio_object_name(knowledge_base, relative_path)
                 client.fput_object(bucket, object_name, str(source))
         return generated

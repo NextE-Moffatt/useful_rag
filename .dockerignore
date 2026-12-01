@@ -2,7 +2,11 @@
 .venv
 __pycache__
 *.pyc
+*.log
 .env
 data
 .claude
 .DS_Store
+
+# 知识库是运行期挂载的数据，不进镜像（上百 MB，构建时无意义）
+knowledge

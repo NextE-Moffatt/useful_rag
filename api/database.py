@@ -128,6 +128,14 @@ class Database:
             ).fetchone()
         return _row_to_dict(row)
 
+    def get_knowledge_base(self, knowledge_base_id: str) -> Optional[dict[str, Any]]:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM knowledge_bases WHERE id = ?",
+                (knowledge_base_id,),
+            ).fetchone()
+        return _row_to_dict(row)
+
     def create_knowledge_base(self, item: dict[str, Any]) -> dict[str, Any]:
         with self.connect() as conn:
             conn.execute(

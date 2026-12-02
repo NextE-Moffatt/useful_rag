@@ -25,9 +25,6 @@ class LLMConfig:
     # 测试配置
     TEST_ON_INIT: bool = os.getenv("LLM_TEST_ON_INIT", "false").lower() == "true"
     
-    # 默认系统提示词文件路径
-    DEFAULT_SYSTEM_PROMPT_FILE: Optional[str] = os.getenv("DEFAULT_SYSTEM_PROMPT_FILE")
-    
     @classmethod
     def get_model(cls) -> str:
         """获取模型名称"""

@@ -25,7 +25,7 @@
 ├── client/                # Python SDK（同步 / 异步）
 ├── prompts/qa_prompt.txt  # 生成提示词
 ├── tests/                 # 回归测试
-├── .agent/skills/         # 检索 Skill 的定义与参考资料（文档性质）
+├── .agent/skills/         # 早期 Agent Skill 的设计说明（文档性质，不参与运行）
 └── knowledge/             # 知识库目录（需自备，不入库）
 ```
 

@@ -21,7 +21,7 @@ sys.path.insert(0, str(project_root))
 
 from extractors import pdf_text
 from llm.llm_client import get_llm_caller
-from llm.answer_payload import parse_answer_payload
+from llm.answer_payload import parse_answer_payload_checked
 
 
 logger = logging.getLogger(__name__)
@@ -1194,28 +1194,27 @@ class KnowledgeBaseQA:
         # 3. 生成提示词
         prompt = self.generate_answer_prompt(question, file_contents)
 
-        # 4. 使用大模型回答问题
-        #    优先要求结构化 JSON 输出；部分兼容端点不支持 response_format，
-        #    此时 call_llm 返回 None，回退一次普通调用，避免整次问答直接失败。
-        raw_response = self.llm_caller.call_llm(prompt=prompt, json_mode=True)
-        if raw_response is None:
-            logger.warning("JSON 模式调用失败，回退普通调用")
-            raw_response = self.llm_caller.call_llm(prompt=prompt)
-
-        answer, citations, used_json = parse_answer_payload(raw_response, relevant_files)
+        # 4. 使用大模型回答，并强制结构化输出
+        answer, citations, answer_format, issue = self._generate_answer(
+            prompt, relevant_files
+        )
         if not answer:
             answer = self._llm_failure_hint()
             citations = []
-            used_json = False
+            answer_format = "text"
 
         logger.info(
-            "生成完成: 格式=%s, 引用=%d 条", "json" if used_json else "text", len(citations)
+            "生成完成: 格式=%s, 引用=%d 条%s",
+            answer_format,
+            len(citations),
+            f", 备注={issue}" if issue else "",
         )
 
         return {
             "answer": answer,
             "citations": citations,
-            "answer_format": "json" if used_json else "text",
+            "answer_format": answer_format,
+            "answer_issue": issue,
             "relevant_files": relevant_files,
             "extracted_files": relevant_files,
             "retrieved_snippets": [
@@ -1228,6 +1227,50 @@ class KnowledgeBaseQA:
                 for snippet in snippets
             ],
         }
+
+    def _generate_answer(
+        self, prompt: str, known_files: List[str]
+    ) -> tuple[str, List[Dict[str, str]], str, str | None]:
+        """要求 JSON 输出，结构不合格时回喂错误重试一次，仍不合格则降级纯文本。
+
+        端点只支持 ``response_format={"type": "json_object"}``，它保证语法合法，
+        不保证字段齐全——schema 只能在这里校验。
+
+        Returns:
+            (answer, citations, answer_format, issue)
+        """
+
+        raw = self.llm_caller.call_llm(prompt=prompt, json_mode=True)
+        if raw is None:
+            logger.warning("JSON 模式调用失败，回退普通调用")
+            raw = self.llm_caller.call_llm(prompt=prompt)
+
+        result = parse_answer_payload_checked(raw, known_files)
+        if result.ok:
+            return result.answer, result.citations, "json", None
+
+        issue = result.problem or "输出结构不符合约定"
+
+        # 修复重试：把校验错误原样告诉模型，通常一次就能纠回来。
+        if raw is not None and raw.strip() and self.llm_caller.is_available():
+            logger.info("结构化输出不合格，发起修复重试: %s", issue)
+            repair_prompt = (
+                f"{prompt}\n\n"
+                f"【上一次输出不合格】\n原因：{issue}\n"
+                '请只输出一个 JSON 对象，形如 '
+                '{"answer": "...", "citations": [{"file": "...", "quote": "..."}]}，'
+                "不要输出任何解释、不要加代码块标记。"
+            )
+            repaired = parse_answer_payload_checked(
+                self.llm_caller.call_llm(prompt=repair_prompt, json_mode=True),
+                known_files,
+            )
+            if repaired.ok:
+                return repaired.answer, repaired.citations, "json", None
+            issue = repaired.problem or issue
+
+        answer = result.answer.strip()
+        return answer, result.citations, ("json" if result.used_json else "text"), issue
 
     def _llm_failure_hint(self) -> str:
         """区分「没配密钥」「客户端初始化失败」「调用失败」三种情况。"""

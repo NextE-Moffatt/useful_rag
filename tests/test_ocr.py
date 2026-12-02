@@ -76,16 +76,16 @@ def test_ocr_uses_cache_on_second_call(cache_dir, monkeypatch):
 
 
 @pytest.mark.skipif(not SCANNED_PDF.exists(), reason="样例扫描件缺失")
-def test_glm_failure_falls_back_to_paddle(cache_dir, monkeypatch):
+def test_vlm_failure_falls_back_to_paddle(cache_dir, monkeypatch):
     monkeypatch.setattr(ocr, "CACHE_DIR", cache_dir)
-    monkeypatch.setattr(ocr, "BACKEND", "glm")
-    monkeypatch.setattr(ocr, "_glm_configured", lambda: True)
+    monkeypatch.setattr(ocr, "BACKEND", "vlm")
+    monkeypatch.setattr(ocr, "_vlm_configured", lambda: True)
     monkeypatch.setattr(ocr, "_paddle_available", lambda: True)
 
     def broken_glm(_png):
         raise RuntimeError("connection refused")
 
-    monkeypatch.setattr(ocr, "_glm_ocr_image", broken_glm)
+    monkeypatch.setattr(ocr, "_vlm_ocr_image", broken_glm)
     monkeypatch.setattr(ocr, "_paddle_ocr_image", lambda png: "paddle 结果")
 
     outcome = ocr.ocr_pdf(SCANNED_PDF, max_pages=1)

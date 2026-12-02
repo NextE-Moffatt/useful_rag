@@ -14,7 +14,10 @@ from __future__ import annotations
 import json
 import logging
 import re
+from dataclasses import dataclass, field
 from typing import Any, Iterable, Optional
+
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 logger = logging.getLogger(__name__)
 
@@ -133,31 +136,119 @@ def normalize_citations(
     return results
 
 
+@dataclass
+class ParseResult:
+    """一次解析的完整结果，含失败原因——降级必须是可观测的。"""
+
+    answer: str = ""
+    citations: list[dict[str, str]] = field(default_factory=list)
+    used_json: bool = False
+    problem: Optional[str] = None
+
+    @property
+    def ok(self) -> bool:
+        return bool(self.answer) and self.problem is None
+
+
+class CitationPayload(BaseModel):
+    """单条引用。限制类型与长度，防止模型塞进整段原文或嵌套对象。"""
+
+    file: str = Field(min_length=1)
+    quote: str = Field(min_length=1, max_length=200)
+
+    @field_validator("file", "quote")
+    @classmethod
+    def _strip(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("字段为空")
+        return cleaned
+
+
+class AnswerPayload(BaseModel):
+    """模型应当返回的结构。端点不支持 json_schema，因此只能在这里校验。"""
+
+    answer: str = Field(min_length=1)
+    citations: list[CitationPayload] = Field(default_factory=list)
+
+    @field_validator("answer")
+    @classmethod
+    def _strip_answer(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("answer 为空")
+        return cleaned
+
+
 def parse_answer_payload(
     raw_response: Optional[str], known_files: Iterable[str]
 ) -> tuple[str, list[dict[str, str]], bool]:
-    """解析模型输出。
+    """解析模型输出（兼容旧调用方式）。
 
     Returns:
         (answer, citations, used_json)
-        ``used_json`` 为 False 表示模型没有按约定格式返回，此时按纯文本处理，
-        citations 为空——下游的引用校验会据此决定是否放行。
+    """
+
+    result = parse_answer_payload_checked(raw_response, known_files)
+    return result.answer, result.citations, result.used_json
+
+
+def parse_answer_payload_checked(
+    raw_response: Optional[str], known_files: Iterable[str]
+) -> ParseResult:
+    """按 Pydantic 模型校验模型输出，失败时给出可读原因。
+
+    端点的 response_format 只支持 ``json_object``：它保证语法合法，但不保证
+    字段齐全、类型正确。更糟的是，输出无法识别为 JSON 时 API 会把内容替换成
+    空格（U+0020）并仍然返回 finish_reason=stop——所以「空白内容」必须当成
+    一种明确的失败，而不是空答案。
     """
 
     known = [str(item) for item in known_files]
-    if not raw_response or not raw_response.strip():
-        return "", [], False
+
+    if raw_response is None:
+        return ParseResult(problem="模型未返回内容")
+
+    if not raw_response.strip():
+        return ParseResult(
+            problem="模型返回空白内容（JSON 模式下非 JSON 输出会被替换为空格）"
+        )
 
     payload = extract_json_object(raw_response)
-    if payload is None or "answer" not in payload:
-        logger.warning("模型未返回约定 JSON，按纯文本处理")
-        return strip_code_fence(raw_response), [], False
+    if payload is None:
+        logger.warning("模型未返回可解析的 JSON，按纯文本处理")
+        return ParseResult(
+            answer=strip_code_fence(raw_response),
+            used_json=False,
+            problem="输出不是合法 JSON",
+        )
 
-    answer = _clean_field(payload.get("answer"))
-    citations = normalize_citations(payload.get("citations"), known)
+    try:
+        validated = AnswerPayload.model_validate(payload)
+    except ValidationError as exc:
+        detail = _summarize_validation_error(exc)
+        logger.warning("模型输出不符合约定结构: %s", detail)
+        return ParseResult(
+            answer=_clean_field(payload.get("answer")),
+            citations=normalize_citations(payload.get("citations"), known),
+            used_json=True,
+            problem=f"输出结构不符合约定：{detail}",
+        )
 
-    if not answer:
-        logger.warning("模型返回的 answer 为空，回退为原始文本")
-        return strip_code_fence(raw_response), citations, True
+    citations = normalize_citations(
+        [item.model_dump() for item in validated.citations], known
+    )
+    return ParseResult(
+        answer=_clean_field(validated.answer), citations=citations, used_json=True
+    )
 
-    return answer, citations, True
+
+def _summarize_validation_error(exc: ValidationError) -> str:
+    """把 Pydantic 的错误压成一句话，便于回喂给模型和自我诊断。"""
+
+    parts: list[str] = []
+    for error in exc.errors()[:3]:
+        location = ".".join(str(item) for item in error.get("loc", ()))
+        message = error.get("msg", "未知错误")
+        parts.append(f"{location or '<root>'} {message}")
+    return "；".join(parts)

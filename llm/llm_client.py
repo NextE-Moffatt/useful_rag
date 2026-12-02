@@ -1,9 +1,3 @@
-"""LLM 调用模块。
-
-对外只暴露两件事：``LLMCaller.call_llm`` 和进程内单例 ``get_llm_caller``。
-超时、重试、连接复用、参数拼装都收敛在这里，避免每个调用点各自出错。
-"""
-
 from __future__ import annotations
 
 import json
@@ -57,6 +51,7 @@ class LLMCaller:
 
         self.init_error: Optional[str] = None
         self.last_finish_reason: str = ""
+        self.last_error: Optional[str] = None
         self.client = self._initialize_client()
 
         if self.test_on_init and self.client:
@@ -106,15 +101,6 @@ class LLMCaller:
         max_tokens: Optional[int] = None,
         json_mode: bool = False,
     ) -> Optional[str]:
-        """调用大模型。
-
-        ``temperature`` / ``max_tokens`` / ``response_format`` 都是请求的顶层参数，
-        不能塞进 message 对象里。
-
-        ``max_tokens`` 默认不传，交给服务端决定——推理模型（如 deepseek-flash）
-        会先消耗几千 token 在推理上，钉死一个偏小的值会让正文被截断成半截 JSON。
-        只有在显式指定且真的被截断时，才自动放宽预算重试一次。
-        """
 
         if not self.client:
             logger.warning("LLM 客户端未初始化，跳过调用")
@@ -158,9 +144,19 @@ class LLMCaller:
                 len(content),
                 self.last_finish_reason,
             )
+            if not content.strip() and self.last_finish_reason == "length":
+                self.last_error = "truncated"
+            elif not content.strip():
+                # JSON 模式下，无法识别为 JSON 的输出会被服务端替换成空格，
+                # finish_reason 仍然是 stop——不能当成"模型答了空"。
+                logger.warning("模型返回空白内容（JSON 模式吞掉了非 JSON 输出）")
+                self.last_error = "blank_content"
+            else:
+                self.last_error = None
             return content
         except Exception as exc:
             logger.error("调用大模型失败: %s", exc)
+            self.last_error = "call_failed"
             return None
 
     def is_available(self) -> bool:

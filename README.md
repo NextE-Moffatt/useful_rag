@@ -190,6 +190,27 @@ async with AsyncRAGClient("http://127.0.0.1:8000", api_key="...") as client:
 
 索引产物位于 `data/index/`，与知识库目录分离，因此知识库可以是只读挂载。
 
+### 结构化输出的三层保障
+
+端点只支持 `response_format={"type": "json_object"}`（保证语法合法，**不支持 `json_schema`**），所以结构校验必须自己做：
+
+| 层 | 做法 |
+|---|---|
+| 请求 | 每题都带 `json_object`；端点不认时回退普通调用 |
+| 校验 | Pydantic `AnswerPayload`：`answer` 非空；`citations` 必须是对象数组，`file`/`quote` 非空且 `quote` ≤200 字 |
+| 重试 | 校验不通过时把错误原因回喂模型，重试一次 |
+| 降级 | 仍不通过则保留可用部分，原因写进日志与 `answer_issue` |
+
+已知失败模式与处理：
+
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| 内容全是空格、`finish_reason=stop` | API 把无法识别为 JSON 的输出替换成空格（U+0020），这是端点行为，不是模型空答 | 判为「空白内容」，不做无意义重试，直接给出明确原因 |
+| `finish_reason=length` | 推理模型的思考过程吃掉了 `max_tokens` | 预算翻倍重试一次 |
+| JSON 合法但字段类型错 | 模型不守约 | Pydantic 报错 → 回喂重试一次 |
+
+`citations` 允许缺省为空数组——要不要引用由下游 `api/grounding.py` 判定，避免同一问题在两层重复报错。
+
 ---
 
 ## 文档解析加速（Rust 扩展）
